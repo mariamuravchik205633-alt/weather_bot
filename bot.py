@@ -1,19 +1,15 @@
-import asyncio
 from datetime import datetime
 import logging
 import os
-import threading
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.types import Message
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler
+from aiohttp import web
 from dotenv import load_dotenv
-from flask import Flask
 import requests
 
-
-# Инициализация Flask приложения
-app = Flask(__name__)
 
 # Загружаем переменные из .env
 load_dotenv()
@@ -21,11 +17,19 @@ load_dotenv()
 # Читаем ключи из переменных окружения
 API_KEY = os.getenv("API_KEY")
 TG_KEY = os.getenv("TG_KEY")
+WEBHOOK_HOST = os.getenv("RENDER_EXTERNAL_URL")  # Render автоматически устанавливает эту переменную
+WEBHOOK_PATH = "/webhook"
 
 if not API_KEY:
     raise ValueError("Не найден API_KEY в переменных окружения (.env)")
 if not TG_KEY:
     raise ValueError("Не найден TG_KEY в переменных окружения (.env)")
+
+# Если WEBHOOK_HOST не установлен, попробуем получить из других переменных Render
+if not WEBHOOK_HOST:
+    WEBHOOK_HOST = os.getenv("WEBHOOK_URL") or f"https://{os.getenv('RENDER_SERVICE_NAME')}.onrender.com"
+
+print(f"🔧 Конфигурация: PORT={os.getenv('PORT')}, WEBHOOK_HOST={WEBHOOK_HOST}")
 
 # Инициализация бота и диспетчера
 bot = Bot(token=TG_KEY)
@@ -109,44 +113,68 @@ async def handle_city_name(message: Message):
 async def unknown_command(message: Message):
     await message.answer("🤔 Не понимаю команду. Используйте /start для справки")
 
-# Функция для запуска бота в отдельном потоке
-def run_bot():
-    async def start_bot():
-        logging.basicConfig(level=logging.INFO)
-        print("🤖 Бот запущен...")
-        await dp.start_polling(bot)
-    
-    asyncio.run(start_bot())
+async def on_startup(bot: Bot):
+    # Устанавливаем вебхук при запуске
+    if WEBHOOK_HOST:
+        webhook_url = f"{WEBHOOK_HOST}{WEBHOOK_PATH}"
+        await bot.set_webhook(webhook_url)
+        logging.info(f"✅ Webhook установлен: {webhook_url}")
+        print(f"✅ Webhook установлен: {webhook_url}")
+    else:
+        logging.warning("❌ WEBHOOK_HOST не установлен, вебхук не настроен")
 
-# Flask маршруты
-@app.route('/')
-def home():
-    return {
-        "status": "online", 
-        "service": "Weather Telegram Bot",
-        "message": "Бот работает корректно"
-    }
+async def on_shutdown(bot: Bot):
+    # Удаляем вебхук при завершении
+    await bot.delete_webhook()
+    logging.info("✅ Webhook удален")
+    print("✅ Webhook удален")
 
-@app.route('/health')
-def health_check():
-    return {"status": "healthy"}, 200
-
-@app.route('/weather/<city>')
-def weather_api(city):
-    """API endpoint для получения погоды через веб"""
-    weather_data = get_weather(city)
-    return {"city": city, "weather": weather_data}
-
-# Основная функция
 def main():
-    # Запускаем бота в отдельном потоке
-    bot_thread = threading.Thread(target=run_bot, daemon=True)
-    bot_thread.start()
+    logging.basicConfig(level=logging.INFO)
     
-    print("🚀 Запуск Flask приложения...")
-    # Получаем порт из переменных окружения (для Render)
+    # Создаем aiohttp приложение
+    app = web.Application()
+    
+    # Регистрируем обработчик вебхуков
+    webhook_requests_handler = SimpleRequestHandler(
+        dispatcher=dp,
+        bot=bot,
+    )
+    
+    # Регистрируем обработчик для вебхука
+    webhook_requests_handler.register(app, path=WEBHOOK_PATH)
+    
+    # Настраиваем запуск и завершение
+    app.on_startup.append(on_startup)
+    app.on_shutdown.append(on_shutdown)
+    
+    # Добавляем обычные маршруты для проверки работы
+    async def home(request):
+        return web.json_response({
+            "status": "online", 
+            "service": "Weather Telegram Bot",
+            "webhook_host": WEBHOOK_HOST,
+            "port": os.getenv('PORT'),
+            "message": "Бот работает корректно"
+        })
+    
+    async def health_check(request):
+        return web.json_response({"status": "healthy"})
+    
+    async def weather_api(request):
+        city = request.match_info.get('city', 'Saint Petersburg')
+        weather_data = get_weather(city)
+        return web.json_response({"city": city, "weather": weather_data})
+    
+    # Регистрируем дополнительные маршруты
+    app.router.add_get('/', home)
+    app.router.add_get('/health', health_check)
+    app.router.add_get('/weather/{city}', weather_api)
+    
+    # Запускаем приложение на правильном порту
     port = int(os.environ.get("PORT", 5000))
-    app.run(host='0.0.0.0', port=port, debug=False)
+    print(f"🚀 Запуск сервера на порту {port}...")
+    web.run_app(app, host='0.0.0.0', port=port, access_log=logging.getLogger('aiohttp.access'))
 
 if __name__ == "__main__":
     main()
