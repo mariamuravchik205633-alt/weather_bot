@@ -113,7 +113,7 @@ async def handle_city_name(message: Message):
 async def unknown_command(message: Message):
     await message.answer("🤔 Не понимаю команду. Используйте /start для справки")
 
-async def on_startup(bot: Bot):
+async def on_startup(app):
     # Устанавливаем вебхук при запуске
     if WEBHOOK_HOST:
         webhook_url = f"{WEBHOOK_HOST}{WEBHOOK_PATH}"
@@ -123,7 +123,7 @@ async def on_startup(bot: Bot):
     else:
         logging.warning("❌ WEBHOOK_HOST не установлен, вебхук не настроен")
 
-async def on_shutdown(bot: Bot):
+async def on_shutdown(app):
     # Удаляем вебхук при завершении
     await bot.delete_webhook()
     logging.info("✅ Webhook удален")
