@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime
 import logging
 import os
@@ -113,25 +114,18 @@ async def handle_city_name(message: Message):
 async def unknown_command(message: Message):
     await message.answer("🤔 Не понимаю команду. Используйте /start для справки")
 
-async def on_startup(app):
-    # Устанавливаем вебхук при запуске
-    if WEBHOOK_HOST:
-        webhook_url = f"{WEBHOOK_HOST}{WEBHOOK_PATH}"
-        await bot.set_webhook(webhook_url)
-        logging.info(f"✅ Webhook установлен: {webhook_url}")
-        print(f"✅ Webhook установлен: {webhook_url}")
-    else:
-        logging.warning("❌ WEBHOOK_HOST не установлен, вебхук не настроен")
+async def start_polling():
+    """Запуск поллинга"""
+    try:
+        print("🔄 Запуск поллинга...")
+        await dp.start_polling(bot)
+    except Exception as e:
+        print(f"❌ Ошибка в поллинге: {e}")
+    finally:
+        await bot.session.close()
 
-async def on_shutdown(app):
-    # Удаляем вебхук при завершении
-    await bot.delete_webhook()
-    logging.info("✅ Webhook удален")
-    print("✅ Webhook удален")
-
-def main():
-    logging.basicConfig(level=logging.INFO)
-    
+async def start_web_server():
+    """Запуск веб-сервера"""
     # Создаем aiohttp приложение
     app = web.Application()
     
@@ -153,9 +147,10 @@ def main():
         return web.json_response({
             "status": "online", 
             "service": "Weather Telegram Bot",
+            "mode": "webhook + polling",
             "webhook_host": WEBHOOK_HOST,
             "port": os.getenv('PORT'),
-            "message": "Бот работает корректно"
+            "message": "Бот работает в режиме вебхука и поллинга"
         })
     
     async def health_check(request):
@@ -166,15 +161,91 @@ def main():
         weather_data = get_weather(city)
         return web.json_response({"city": city, "weather": weather_data})
     
+    async def bot_info(request):
+        """Информация о состоянии бота"""
+        me = await bot.get_me()
+        webhook_info = await bot.get_webhook_info()
+        return web.json_response({
+            "bot_username": me.username,
+            "bot_first_name": me.first_name,
+            "webhook_url": webhook_info.url,
+            "webhook_pending_updates": webhook_info.pending_update_count,
+            "mode": "webhook + polling"
+        })
+    
     # Регистрируем дополнительные маршруты
     app.router.add_get('/', home)
     app.router.add_get('/health', health_check)
     app.router.add_get('/weather/{city}', weather_api)
+    app.router.add_get('/bot/info', bot_info)
     
     # Запускаем приложение на правильном порту
     port = int(os.environ.get("PORT", 443))
-    print(f"🚀 Запуск сервера на порту {port}...")
-    web.run_app(app, host='0.0.0.0', port=port, access_log=logging.getLogger('aiohttp.access'))
+    print(f"🌐 Запуск веб-сервера на порту {port}...")
+    
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, host='0.0.0.0', port=port)
+    await site.start()
+    
+    print(f"✅ Веб-сервер запущен на порту {port}")
+    return runner
+
+async def on_startup(app):
+    """Действия при запуске приложения"""
+    # Устанавливаем вебхук при запуске
+    if WEBHOOK_HOST:
+        webhook_url = f"{WEBHOOK_HOST}{WEBHOOK_PATH}"
+        await bot.set_webhook(webhook_url)
+        logging.info(f"✅ Webhook установлен: {webhook_url}")
+        print(f"✅ Webhook установлен: {webhook_url}")
+    else:
+        logging.warning("❌ WEBHOOK_HOST не установлен, вебхук не настроен")
+    
+    print("🚀 Бот запущен в режиме: Вебхук + Поллинг")
+
+async def on_shutdown(app):
+    """Действия при завершении работы"""
+    print("🛑 Завершение работы...")
+    
+    # Удаляем вебхук при завершении
+    await bot.delete_webhook()
+    logging.info("✅ Webhook удален")
+    print("✅ Webhook удален")
+    
+    # Останавливаем поллинг
+    await dp.storage.close()
+    await dp.storage.wait_closed()
+    await bot.session.close()
+
+async def main():
+    """Основная функция запуска"""
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    )
+    
+    try:
+        # Запускаем веб-сервер и поллинг одновременно
+        print("🚀 Запуск бота в режиме вебхука и поллинга...")
+        
+        # Запускаем веб-сервер
+        runner = await start_web_server()
+        
+        # Запускаем поллинг в фоне
+        polling_task = asyncio.create_task(start_polling())
+        
+        # Ждем завершения (никогда не завершится в нормальных условиях)
+        await polling_task
+        
+    except KeyboardInterrupt:
+        print("🛑 Получен сигнал прерывания...")
+    except Exception as e:
+        print(f"❌ Критическая ошибка: {e}")
+    finally:
+        # Корректное завершение
+        await on_shutdown(None)
 
 if __name__ == "__main__":
-    main()
+    # Запускаем основную асинхронную функцию
+    asyncio.run(main())
