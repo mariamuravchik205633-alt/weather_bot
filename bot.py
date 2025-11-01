@@ -172,7 +172,7 @@ def main():
     app.router.add_get('/weather/{city}', weather_api)
     
     # Запускаем приложение на правильном порту
-    port = int(os.environ.get("PORT", 5000))
+    port = int(os.environ.get("PORT", 443))
     print(f"🚀 Запуск сервера на порту {port}...")
     web.run_app(app, host='0.0.0.0', port=port, access_log=logging.getLogger('aiohttp.access'))
 
