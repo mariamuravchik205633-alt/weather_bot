@@ -1,0 +1,298 @@
+import requests
+import json
+import os
+from datetime import datetime
+
+# Конфигурация
+BASE_URL = "https://jsonplaceholder.typicode.com"
+ARTEFACTS_DIR = "artefacts"
+
+# Создаем папку для артефактов если её нет
+if not os.path.exists(ARTEFACTS_DIR):
+    os.makedirs(ARTEFACTS_DIR)
+
+def save_artefact(filename, data):
+    """Сохраняет артефакт в формате JSON"""
+    filepath = os.path.join(ARTEFACTS_DIR, filename)
+    with open(filepath, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    print(f"Артефакт сохранен: {filepath}")
+
+def test_get_posts():
+    """Тестирование GET /posts"""
+    print("\n=== ТЕСТИРОВАНИЕ GET /posts ===")
+    
+    url = f"{BASE_URL}/posts"
+    print(f"URL: {url}")
+    
+    try:
+        response = requests.get(url)
+        
+        # Артефакт: информация о запросе и ответе
+        artefact_data = {
+            "test_name": "GET /posts",
+            "timestamp": datetime.now().isoformat(),
+            "request": {
+                "method": "GET",
+                "url": url,
+                "headers": dict(response.request.headers)
+            },
+            "response": {
+                "status_code": response.status_code,
+                "headers": dict(response.headers),
+                "body": response.json()[:3] if response.status_code == 200 else response.text,
+                "response_time_seconds": response.elapsed.total_seconds()
+            }
+        }
+        
+        save_artefact("get_posts_response.json", artefact_data)
+        
+        # Проверки
+        assert response.status_code == 200, f"Ожидался статус 200, получен {response.status_code}"
+        assert len(response.json()) > 0, "Ответ не содержит данных"
+        
+        print("✅ GET /posts - УСПЕХ")
+        print(f"   Статус: {response.status_code}")
+        print(f"   Количество постов: {len(response.json())}")
+        print(f"   Время ответа: {response.elapsed.total_seconds():.2f} сек")
+        
+    except Exception as e:
+        print(f"❌ GET /posts - ОШИБКА: {e}")
+        raise
+
+def test_get_single_post():
+    """Тестирование GET /posts/1"""
+    print("\n=== ТЕСТИРОВАНИЕ GET /posts/1 ===")
+    
+    url = f"{BASE_URL}/posts/1"
+    print(f"URL: {url}")
+    
+    try:
+        response = requests.get(url)
+        
+        artefact_data = {
+            "test_name": "GET /posts/1",
+            "timestamp": datetime.now().isoformat(),
+            "request": {
+                "method": "GET",
+                "url": url,
+                "headers": dict(response.request.headers)
+            },
+            "response": {
+                "status_code": response.status_code,
+                "headers": dict(response.headers),
+                "body": response.json() if response.status_code == 200 else response.text,
+                "response_time_seconds": response.elapsed.total_seconds()
+            }
+        }
+        
+        save_artefact("get_single_post_response.json", artefact_data)
+        
+        # Проверки
+        assert response.status_code == 200, f"Ожидался статус 200, получен {response.status_code}"
+        data = response.json()
+        assert data["id"] == 1, f"Ожидался id=1, получен {data.get('id')}"
+        assert "title" in data, "Отсутствует поле title"
+        assert "body" in data, "Отсутствует поле body"
+        assert "userId" in data, "Отсутствует поле userId"
+        
+        print("✅ GET /posts/1 - УСПЕХ")
+        print(f"   Статус: {response.status_code}")
+        print(f"   ID поста: {data['id']}")
+        print(f"   Заголовок: {data['title'][:50]}...")
+        
+    except Exception as e:
+        print(f"❌ GET /posts/1 - ОШИБКА: {e}")
+        raise
+
+def test_get_comments_for_post():
+    """Тестирование GET /posts/1/comments"""
+    print("\n=== ТЕСТИРОВАНИЕ GET /posts/1/comments ===")
+    
+    url = f"{BASE_URL}/posts/1/comments"
+    print(f"URL: {url}")
+    
+    try:
+        response = requests.get(url)
+        
+        artefact_data = {
+            "test_name": "GET /posts/1/comments",
+            "timestamp": datetime.now().isoformat(),
+            "request": {
+                "method": "GET",
+                "url": url,
+                "headers": dict(response.request.headers)
+            },
+            "response": {
+                "status_code": response.status_code,
+                "headers": dict(response.headers),
+                "body": response.json()[:2] if response.status_code == 200 else response.text,
+                "response_time_seconds": response.elapsed.total_seconds()
+            }
+        }
+        
+        save_artefact("get_comments_response.json", artefact_data)
+        
+        # Проверки
+        assert response.status_code == 200, f"Ожидался статус 200, получен {response.status_code}"
+        data = response.json()
+        assert len(data) > 0, "Нет комментариев для поста"
+        
+        print("✅ GET /posts/1/comments - УСПЕХ")
+        print(f"   Статус: {response.status_code}")
+        print(f"   Количество комментариев: {len(data)}")
+        
+    except Exception as e:
+        print(f"❌ GET /posts/1/comments - ОШИБКА: {e}")
+        raise
+
+def test_post_create_post():
+    """Тестирование POST /posts"""
+    print("\n=== ТЕСТИРОВАНИЕ POST /posts ===")
+    
+    url = f"{BASE_URL}/posts"
+    print(f"URL: {url}")
+    
+    # Тестовые данные для создания поста
+    new_post = {
+        "title": "Test Post Title",
+        "body": "This is a test post body content for API testing",
+        "userId": 1
+    }
+    
+    try:
+        response = requests.post(url, json=new_post)
+        
+        artefact_data = {
+            "test_name": "POST /posts",
+            "timestamp": datetime.now().isoformat(),
+            "request": {
+                "method": "POST",
+                "url": url,
+                "headers": dict(response.request.headers),
+                "body": new_post
+            },
+            "response": {
+                "status_code": response.status_code,
+                "headers": dict(response.headers),
+                "body": response.json() if response.status_code == 201 else response.text,
+                "response_time_seconds": response.elapsed.total_seconds()
+            }
+        }
+        
+        save_artefact("post_create_post_response.json", artefact_data)
+        
+        # Проверки
+        assert response.status_code == 201, f"Ожидался статус 201, получен {response.status_code}"
+        data = response.json()
+        assert data["id"] is not None, "ID не возвращен в ответе"
+        assert data["title"] == new_post["title"], "Заголовок не соответствует отправленному"
+        assert data["body"] == new_post["body"], "Текст не соответствует отправленному"
+        assert data["userId"] == new_post["userId"], "UserId не соответствует отправленному"
+        
+        print("✅ POST /posts - УСПЕХ")
+        print(f"   Статус: {response.status_code}")
+        print(f"   Создан пост с ID: {data['id']}")
+        print(f"   Заголовок: {data['title']}")
+        
+    except Exception as e:
+        print(f"❌ POST /posts - ОШИБКА: {e}")
+        raise
+
+def test_post_with_invalid_data():
+    """Тестирование POST с невалидными данными"""
+    print("\n=== ТЕСТИРОВАНИЕ POST с невалидными данными ===")
+    
+    url = f"{BASE_URL}/posts"
+    print(f"URL: {url}")
+    
+    # Неполные данные (отсутствует обязательное поле)
+    invalid_data = {
+        "title": "Invalid Post",
+        # "body" отсутствует - должно вызвать ошибку
+        "userId": 1
+    }
+    
+    try:
+        response = requests.post(url, json=invalid_data)
+        
+        artefact_data = {
+            "test_name": "POST with invalid data",
+            "timestamp": datetime.now().isoformat(),
+            "request": {
+                "method": "POST",
+                "url": url,
+                "headers": dict(response.request.headers),
+                "body": invalid_data
+            },
+            "response": {
+                "status_code": response.status_code,
+                "headers": dict(response.headers),
+                "body": response.text,
+                "response_time_seconds": response.elapsed.total_seconds()
+            }
+        }
+        
+        save_artefact("post_invalid_data_response.json", artefact_data)
+        
+        # JSONPlaceholder всегда возвращает 201, но в реальном API здесь была бы ошибка
+        print(f"⚠️  POST с невалидными данными - статус {response.status_code}")
+        print(f"   Примечание: JSONPlaceholder имитирует успешное создание")
+        
+    except Exception as e:
+        print(f"❌ POST с невалидными данными - ОШИБКА: {e}")
+        raise
+
+def generate_test_summary():
+    """Генерирует сводный отчет о тестировании"""
+    print("\n=== ГЕНЕРАЦИЯ СВОДНОГО ОТЧЕТА ===")
+    
+    summary = {
+        "test_summary": {
+            "timestamp": datetime.now().isoformat(),
+            "base_url": BASE_URL,
+            "artefacts_directory": ARTEFACTS_DIR,
+            "tested_endpoints": [
+                "GET /posts",
+                "GET /posts/1", 
+                "GET /posts/1/comments",
+                "POST /posts",
+                "POST /posts (invalid data)"
+            ],
+            "artefacts_generated": os.listdir(ARTEFACTS_DIR) if os.path.exists(ARTEFACTS_DIR) else []
+        }
+    }
+    
+    save_artefact("test_summary.json", summary)
+    print("✅ Сводный отчет сохранен")
+
+def main():
+    """Основная функция запуска тестов"""
+    print("🚀 ЗАПУСК ТЕСТИРОВАНИЯ JSONPLACEHOLDER API")
+    print("=" * 50)
+    
+    try:
+        # Запуск GET тестов
+        test_get_posts()
+        test_get_single_post()
+        test_get_comments_for_post()
+        
+        # Запуск POST тестов
+        test_post_create_post()
+        test_post_with_invalid_data()
+        
+        # Генерация отчета
+        generate_test_summary()
+        
+        print("\n" + "=" * 50)
+        print("🎉 ВСЕ ТЕСТЫ УСПЕШНО ЗАВЕРШЕНЫ!")
+        print(f"📁 Артефакты тестирования сохранены в папке: {ARTEFACTS_DIR}")
+        
+    except Exception as e:
+        print(f"\n💥 ТЕСТИРОВАНИЕ ПРЕРВАНО С ОШИБКОЙ: {e}")
+        return 1
+    
+    return 0
+
+if __name__ == "__main__":
+    exit(main())

@@ -1,0 +1,15 @@
+{
+  "url": "https://jsonplaceholder.typicode.com/posts",
+  "payload": {
+    "title": "QA students",
+    "body": "Postman training",
+    "userId": 1
+  },
+  "status": 201,
+  "response": {
+    "title": "QA students",
+    "body": "Postman training",
+    "userId": 1,
+    "id": 101
+  }
+}

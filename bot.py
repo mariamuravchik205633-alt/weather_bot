@@ -1,64 +1,73 @@
-import asyncio
-from datetime import datetime
-import logging
 import os
 
-from aiogram import Bot, Dispatcher, F
-from aiogram.filters import Command
-from aiogram.types import Message
-from aiogram.webhook.aiohttp_server import SimpleRequestHandler
-from aiohttp import web
 from dotenv import load_dotenv
+
+
+load_dotenv()
+
+class Config:
+    """Конфигурация приложения"""
+    API_KEY = os.getenv("API_KEY")
+    TG_KEY = os.getenv("TG_KEY")
+    WEBHOOK_HOST = os.getenv("RENDER_EXTERNAL_URL")
+    WEBHOOK_PATH = "/webhook"
+    PORT = int(os.environ.get("PORT", 443))
+    
+    # Валидация конфигурации
+    @classmethod
+    def validate(cls):
+        if not cls.API_KEY:
+            raise ValueError("Не найден API_KEY в переменных окружения")
+        if not cls.TG_KEY:
+            raise ValueError("Не найден TG_KEY в переменных окружения")
+        
+        if not cls.WEBHOOK_HOST:
+            cls.WEBHOOK_HOST = os.getenv("WEBHOOK_URL") or f"https://{os.getenv('RENDER_SERVICE_NAME')}.onrender.com"
+        
+        print(f"🔧 Конфигурация: PORT={cls.PORT}, WEBHOOK_HOST={cls.WEBHOOK_HOST}")
+        
+from datetime import datetime
+
+from config import Config
 import requests
 
 
-# Загружаем переменные из .env
-load_dotenv()
-
-# Читаем ключи из переменных окружения
-API_KEY = os.getenv("API_KEY")
-TG_KEY = os.getenv("TG_KEY")
-WEBHOOK_HOST = os.getenv("RENDER_EXTERNAL_URL")  # Render автоматически устанавливает эту переменную
-WEBHOOK_PATH = "/webhook"
-
-if not API_KEY:
-    raise ValueError("Не найден API_KEY в переменных окружения (.env)")
-if not TG_KEY:
-    raise ValueError("Не найден TG_KEY в переменных окружения (.env)")
-
-# Если WEBHOOK_HOST не установлен, попробуем получить из других переменных Render
-if not WEBHOOK_HOST:
-    WEBHOOK_HOST = os.getenv("WEBHOOK_URL") or f"https://{os.getenv('RENDER_SERVICE_NAME')}.onrender.com"
-
-print(f"🔧 Конфигурация: PORT={os.getenv('PORT')}, WEBHOOK_HOST={WEBHOOK_HOST}")
-
-# Инициализация бота и диспетчера
-bot = Bot(token=TG_KEY)
-dp = Dispatcher()
-
-# Функция для получения погоды
-def get_weather(city="Saint Petersburg"):
-    params = {
-        "q": city,
-        "appid": API_KEY,
-        "units": "metric",
-        "lang": "ru",
-    }
+class WeatherService:
+    """Сервис для работы с погодными данными"""
     
-    try:
-        r = requests.get("https://api.openweathermap.org/data/2.5/weather", params=params)
-        r.raise_for_status()
-        data = r.json()
+    @staticmethod
+    def get_weather(city="Saint Petersburg"):
+        """Получение данных о погоде"""
+        params = {
+            "q": city,
+            "appid": Config.API_KEY,
+            "units": "metric",
+            "lang": "ru",
+        }
         
-        # Формируем ответ
+        try:
+            response = requests.get("https://api.openweathermap.org/data/2.5/weather", params=params)
+            response.raise_for_status()
+            data = response.json()
+            
+            return WeatherService._format_weather_data(data, city)
+            
+        except requests.exceptions.RequestException as e:
+            return f"❌ Ошибка при получении данных: {e}"
+        except KeyError:
+            return "❌ Город не найден или ошибка в данных API"
+    
+    @staticmethod
+    def _format_weather_data(data, city):
+        """Форматирование данных о погоде"""
         weather_info = (
             f"🌤 Погода в {city}:\n"
-            f"• Состояние: {data['weather'][0]['description'].capitalize()}\n"
-            f"• Температура: {data['main']['temp']} °C\n"
-            f"• Ощущается как: {data['main']['feels_like']} °C\n"
-            f"• Влажность: {data['main']['humidity']}%\n"
-            f"• Давление: {data['main'].get('grnd_level', data['main']['pressure'])} гПа\n"
-            f"• Скорость ветра: {data['wind']['speed']} м/с"
+            f"🗒 <b>Состояние:</b> {data['weather'][0]['description'].capitalize()}\n"
+            f"🌡 <b>Температура:</b> {data['main']['temp']} °C\n"
+            f"• <b>Ощущается как:</b> {data['main']['feels_like']} °C\n"
+            f"💧 <b>Влажность:</b> {data['main']['humidity']}%\n"
+            f"📊 <b>Давление:</b> {data['main'].get('grnd_level', data['main']['pressure'])} гПа\n"
+            f"💨 <b>Скорость ветра:</b> {data['wind']['speed']} м/с"
         )
         
         # Добавляем время заката, если есть
@@ -67,101 +76,147 @@ def get_weather(city="Saint Petersburg"):
             sunset_time = datetime.fromtimestamp(sunset_timestamp).strftime('%H:%M:%S')
             weather_info += f"\n• Закат: {sunset_time}"
             
-        return weather_info
+        return weather_info        
         
-    except requests.exceptions.RequestException as e:
-        return f"❌ Ошибка при получении данных: {e}"
-    except KeyError:
-        return "❌ Город не найден или ошибка в данных API"
+from aiogram import F
+from aiogram.filters import Command
+from aiogram.types import Message
 
-# Обработчик команды /start
-@dp.message(Command("start"))
-async def cmd_start(message: Message):
-    await message.answer(
-        "👋 Привет! Я бот погоды.\n"
-        "Отправь мне название города или используй команду:\n"
-        "/weather <город> - для получения погоды\n"
-        "/weather - погода в Санкт-Петербурге"
-    )
+from .weather_service import WeatherService
 
-# Обработчик команды /weather
-@dp.message(Command("weather"))
-async def cmd_weather(message: Message):
-    # Получаем аргументы команды (название города)
-    city = message.text.split(maxsplit=1)
-    
-    if len(city) > 1:
-        city_name = city[1]
-    else:
-        city_name = "Saint Petersburg"
-    
-    # Получаем погоду
-    weather_text = get_weather(city_name)
-    await message.answer(weather_text)
 
-# Обработчик текстовых сообщений (просто название города)
-@dp.message(F.text & ~F.text.startswith('/'))
-async def handle_city_name(message: Message):
-    city_name = message.text.strip()
+class MessageHandlers:
+    """Обработчики сообщений бота"""
     
-    # Проверяем, что это не команда
-    if not city_name.startswith('/'):
-        weather_text = get_weather(city_name)
+    @staticmethod
+    async def cmd_start(message: Message):
+        """Обработчик команды /start"""
+        await message.answer(
+            "👋 Привет! Я бот погоды.\n"
+            "Отправь мне название города или используй команду:\n"
+            "/weather <город> - для получения погоды\n"
+            "/weather - погода в Санкт-Петербурге"
+        )
+    
+    @staticmethod
+    async def cmd_weather(message: Message):
+        """Обработчик команды /weather"""
+        city = message.text.split(maxsplit=1)
+        
+        if len(city) > 1:
+            city_name = city[1]
+        else:
+            city_name = "Saint Petersburg"
+        
+        weather_text = WeatherService.get_weather(city_name)
         await message.answer(weather_text)
-
-# Обработчик неизвестных команд
-@dp.message()
-async def unknown_command(message: Message):
-    await message.answer("🤔 Не понимаю команду. Используйте /start для справки")
-
-async def start_polling():
-    """Запуск поллинга"""
-    try:
-        print("🔄 Запуск поллинга...")
-        await dp.start_polling(bot)
-    except Exception as e:
-        print(f"❌ Ошибка в поллинге: {e}")
-    finally:
-        await bot.session.close()
-
-async def start_web_server():
-    """Запуск веб-сервера"""
-    # Создаем aiohttp приложение
-    app = web.Application()
     
-    # Регистрируем обработчик вебхуков
-    webhook_requests_handler = SimpleRequestHandler(
-        dispatcher=dp,
-        bot=bot,
+    @staticmethod
+    async def handle_city_name(message: Message):
+        """Обработчик текстовых сообщений (название города)"""
+        city_name = message.text.strip()
+        
+        if not city_name.startswith('/'):
+            weather_text = WeatherService.get_weather(city_name)
+            await message.answer(weather_text)
+    
+    @staticmethod
+    async def unknown_command(message: Message):
+        """Обработчик неизвестных команд"""
+        await message.answer("🤔 Не понимаю команду. Используйте /start для справки")
+
+def register_handlers(dp):
+    """Регистрация всех обработчиков"""
+    dp.message.register(MessageHandlers.cmd_start, Command("start"))
+    dp.message.register(MessageHandlers.cmd_weather, Command("weather"))
+    dp.message.register(
+        MessageHandlers.handle_city_name, 
+        F.text & ~F.text.startswith('/')
     )
+    dp.message.register(MessageHandlers.unknown_command)        
+        
+from aiogram import Bot, Dispatcher
+
+
+# Инициализация бота и диспетчера
+bot = Bot(token=Config.TG_KEY)
+dp = Dispatcher()
+
+from .handlers import register_handlers
+
+
+# Регистрируем все обработчики
+register_handlers(dp)        
+        
+import logging
+
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler
+from aiohttp import web
+from bot import bot, dp
+from bot.weather_service import WeatherService
+from config import Config
+
+
+class WebServer:
+    """Веб-сервер для обработки вебхуков"""
     
-    # Регистрируем обработчик для вебхука
-    webhook_requests_handler.register(app, path=WEBHOOK_PATH)
+    def __init__(self):
+        self.app = web.Application()
+        self.runner = None
     
-    # Настраиваем запуск и завершение
-    app.on_startup.append(on_startup)
-    app.on_shutdown.append(on_shutdown)
+    async def setup_webhook(self, app):
+        """Настройка вебхука при запуске"""
+        if Config.WEBHOOK_HOST:
+            webhook_url = f"{Config.WEBHOOK_HOST}{Config.WEBHOOK_PATH}"
+            await bot.set_webhook(webhook_url)
+            logging.info(f"✅ Webhook установлен: {webhook_url}")
+            print(f"✅ Webhook установлен: {webhook_url}")
+        else:
+            logging.warning("❌ WEBHOOK_HOST не установлен, вебхук не настроен")
     
-    # Добавляем обычные маршруты для проверки работы
-    async def home(request):
+    async def shutdown_webhook(self, app):
+        """Удаление вебхука при завершении"""
+        await bot.delete_webhook()
+        logging.info("✅ Webhook удален")
+        print("✅ Webhook удален")
+    
+    def setup_routes(self):
+        """Настройка маршрутов"""
+        # Вебхук для Telegram
+        webhook_requests_handler = SimpleRequestHandler(
+            dispatcher=dp,
+            bot=bot,
+        )
+        webhook_requests_handler.register(self.app, path=Config.WEBHOOK_PATH)
+        
+        # Дополнительные маршруты
+        self.app.router.add_get('/', self.home)
+        self.app.router.add_get('/health', self.health_check)
+        self.app.router.add_get('/weather/{city}', self.weather_api)
+        self.app.router.add_get('/bot/info', self.bot_info)
+    
+    async def home(self, request):
+        """Главная страница"""
         return web.json_response({
             "status": "online", 
             "service": "Weather Telegram Bot",
             "mode": "webhook + polling",
-            "webhook_host": WEBHOOK_HOST,
-            "port": os.getenv('PORT'),
+            "webhook_host": Config.WEBHOOK_HOST,
+            "port": Config.PORT,
             "message": "Бот работает в режиме вебхука и поллинга"
         })
     
-    async def health_check(request):
+    async def health_check(self, request):
+        """Проверка здоровья"""
         return web.json_response({"status": "healthy"})
     
-    async def weather_api(request):
+    async def weather_api(self, request):
+        """API для получения погоды"""
         city = request.match_info.get('city', 'Saint Petersburg')
-        weather_data = get_weather(city)
+        weather_data = WeatherService.get_weather(city)
         return web.json_response({"city": city, "weather": weather_data})
     
-    async def bot_info(request):
+    async def bot_info(self, request):
         """Информация о состоянии бота"""
         me = await bot.get_me()
         webhook_info = await bot.get_webhook_info()
@@ -173,53 +228,51 @@ async def start_web_server():
             "mode": "webhook + polling"
         })
     
-    # Регистрируем дополнительные маршруты
-    app.router.add_get('/', home)
-    app.router.add_get('/health', health_check)
-    app.router.add_get('/weather/{city}', weather_api)
-    app.router.add_get('/bot/info', bot_info)
+    async def start(self):
+        """Запуск веб-сервера"""
+        self.setup_routes()
+        
+        # Настройка обработчиков запуска и завершения
+        self.app.on_startup.append(self.setup_webhook)
+        self.app.on_shutdown.append(self.shutdown_webhook)
+        
+        # Запуск сервера
+        self.runner = web.AppRunner(self.app)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, host='0.0.0.0', port=Config.PORT)
+        await site.start()
+        
+        print(f"✅ Веб-сервер запущен на порту {Config.PORT}")
+        return self.runner
     
-    # Запускаем приложение на правильном порту
-    port = int(os.environ.get("PORT", 443))
-    print(f"🌐 Запуск веб-сервера на порту {port}...")
-    
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, host='0.0.0.0', port=port)
-    await site.start()
-    
-    print(f"✅ Веб-сервер запущен на порту {port}")
-    return runner
+    async def stop(self):
+        """Остановка веб-сервера"""
+        if self.runner:
+            await self.runner.cleanup()        
+        
+import asyncio
 
-async def on_startup(app):
-    """Действия при запуске приложения"""
-    # Устанавливаем вебхук при запуске
-    if WEBHOOK_HOST:
-        webhook_url = f"{WEBHOOK_HOST}{WEBHOOK_PATH}"
-        await bot.set_webhook(webhook_url)
-        logging.info(f"✅ Webhook установлен: {webhook_url}")
-        print(f"✅ Webhook установлен: {webhook_url}")
-    else:
-        logging.warning("❌ WEBHOOK_HOST не установлен, вебхук не настроен")
-    
-    print("🚀 Бот запущен в режиме: Вебхук + Поллинг")
+from bot import dp
+from config import Config
+from web.server import WebServer
 
-async def on_shutdown(app):
-    """Действия при завершении работы"""
-    print("🛑 Завершение работы...")
-    
-    # Удаляем вебхук при завершении
-    await bot.delete_webhook()
-    logging.info("✅ Webhook удален")
-    print("✅ Webhook удален")
-    
-    # Останавливаем поллинг
-    await dp.storage.close()
-    await dp.storage.wait_closed()
-    await bot.session.close()
+
+async def start_polling():
+    """Запуск поллинга"""
+    try:
+        print("🔄 Запуск поллинга...")
+        await dp.start_polling(bot)
+    except Exception as e:
+        print(f"❌ Ошибка в поллинге: {e}")
+    finally:
+        await bot.session.close()
 
 async def main():
     """Основная функция запуска"""
+    # Валидация конфигурации
+    Config.validate()
+    
+    # Настройка логирования
     logging.basicConfig(
         level=logging.INFO,
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
@@ -230,12 +283,13 @@ async def main():
         print("🚀 Запуск бота в режиме вебхука и поллинга...")
         
         # Запускаем веб-сервер
-        runner = await start_web_server()
+        web_server = WebServer()
+        runner = await web_server.start()
         
         # Запускаем поллинг в фоне
         polling_task = asyncio.create_task(start_polling())
         
-        # Ждем завершения (никогда не завершится в нормальных условиях)
+        # Ждем завершения
         await polling_task
         
     except KeyboardInterrupt:
@@ -244,8 +298,8 @@ async def main():
         print(f"❌ Критическая ошибка: {e}")
     finally:
         # Корректное завершение
-        await on_shutdown(None)
+        await bot.session.close()
 
 if __name__ == "__main__":
-    # Запускаем основную асинхронную функцию
-    asyncio.run(main())
+    asyncio.run(main())        
+
